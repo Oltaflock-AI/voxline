@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Database } from "@/lib/supabase/database.types";
+import { elevenLabsApiKey } from "@/lib/providers/elevenlabs-credentials";
 
 type VoiceProvider = Database["public"]["Enums"]["voice_provider"];
 
@@ -45,7 +46,29 @@ export type RecordingSource =
    * so this carries the id rather than the dead URL. Same reasoning as Sarvam:
    * an adapter reports where audio can be OBTAINED, not a link to it.
    */
-  | { kind: "vapi"; callId: string };
+  | { kind: "vapi"; callId: string }
+  /**
+   * ElevenLabs: audio arrives TWICE, and neither way is a URL.
+   *
+   * `post_call_audio` pushes the MP3 inline as base64 on a separate delivery,
+   * and there is an authenticated endpoint keyed by conversation id. We use
+   * the endpoint, for two reasons that each settle it on their own:
+   *
+   *   * base64 inflates by a third, and the platform rejects an oversized
+   *     request body before any handler runs — so the inline route would lose
+   *     audio precisely on the longest calls, which are the best leads.
+   *   * a backfilled conversation never re-emits that event, so the fetch path
+   *     is needed regardless. Inline would be a second path, not a substitute.
+   *
+   * The key is per workspace, so this carries the agent's credential_ref
+   * rather than reading a fixed environment variable — Rise & Shine's agent
+   * and Sarthak's are in different ElevenLabs workspaces.
+   */
+  | {
+      kind: "elevenlabs";
+      conversationId: string;
+      credentialRef?: string | null;
+    };
 
 export function recordingPathFor(
   tenantId: string,
@@ -88,7 +111,20 @@ const JSON_URL_KEYS = [
 async function fetchSarvamRecording(
   source: Extract<RecordingSource, { kind: "sarvam" }>
 ): Promise<Blob | null> {
-  const key = process.env.SARVAM_API_KEY;
+  // SARVAM_VOICE_API_KEY, not SARVAM_API_KEY. Sarvam issues two keys and they
+  // are not interchangeable: the Voice Agents key covers agents, deployments
+  // and the analytics endpoints including this one, while SARVAM_API_KEY is the
+  // speech API. This read the speech key and every fetch answered 401 — four
+  // attempts per call, then "Recording was not available within 10 minutes",
+  // which reads like Sarvam being slow rather than us presenting the wrong
+  // credential. Confirmed against a real inbound call on 2026-09-05, and it
+  // matches the note in platform_docs/sarvam.md from 2026-08-31: the analytics
+  // recording endpoint returns WAV bytes "when called with the Voice Agents API
+  // key".
+  //
+  // The old name is still read as a fallback so a deployment that only has the
+  // speech key configured keeps whatever behaviour it had.
+  const key = process.env.SARVAM_VOICE_API_KEY ?? process.env.SARVAM_API_KEY;
   const org = process.env.SARVAM_ORG_ID;
   const workspace = process.env.SARVAM_WORKSPACE_ID;
 
@@ -96,7 +132,7 @@ async function fetchSarvamRecording(
     // Not an error worth alarming about: a deployment that has not been given
     // Sarvam analytics credentials simply stores calls without audio.
     console.warn(
-      "[recordings] SARVAM_API_KEY/ORG_ID/WORKSPACE_ID unset — skipping recording fetch"
+      "[recordings] SARVAM_VOICE_API_KEY/ORG_ID/WORKSPACE_ID unset — skipping recording fetch"
     );
     return null;
   }
@@ -203,6 +239,55 @@ async function fetchVapiRecording(
   return null;
 }
 
+/**
+ * ElevenLabs audio, from the authenticated conversation endpoint.
+ *
+ * GET /v1/convai/conversations/{id}/audio with an `xi-api-key` header, which
+ * answers with the bytes directly — no redirect dance, unlike Vapi.
+ *
+ * KNOWN LIMITATION, worth knowing before reading a failure as a credential
+ * problem: ElevenLabs finalises audio a moment after the transcript webhook
+ * fires, so a very fresh conversation can 404 here. `retrySarvamRecording` is
+ * Sarvam-only, so ElevenLabs gets one attempt and then `recording_status` is
+ * "failed" for good. Generalising that retry is the next thing to do here if
+ * the backfill shows 404s; it is a bigger change than it looks, because that
+ * function is also what the audio player polls.
+ */
+async function fetchElevenLabsRecording(
+  source: Extract<RecordingSource, { kind: "elevenlabs" }>
+): Promise<Blob | null> {
+  const key = elevenLabsApiKey(source.credentialRef);
+  if (!key) {
+    lastFailure = `no ElevenLabs key for workspace ${source.credentialRef ?? "(default)"}`;
+    // Loud, unlike Vapi's equivalent: a missing key here usually means the
+    // agent's credential_ref names a workspace nobody configured, which is a
+    // setup mistake rather than a deployment without the integration.
+    console.error(
+      `[recordings] no ElevenLabs key for credential_ref ${JSON.stringify(source.credentialRef ?? null)} — skipping recording fetch`
+    );
+    return null;
+  }
+
+  const endpoint = `https://api.elevenlabs.io/v1/convai/conversations/${encodeURIComponent(source.conversationId)}/audio`;
+  const res = await fetch(endpoint, {
+    headers: { "xi-api-key": key },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+
+  if (!res.ok) {
+    // 401 here means the key in the environment is not the key that can read
+    // this workspace — the failure that took an hour to find once, because the
+    // status code lived only in a streamed log while the database said
+    // "Provider recording download failed".
+    lastFailure = `elevenlabs ${res.status}${res.status === 401 ? " (wrong or invalid API key for this workspace)" : ""}`;
+    console.error(
+      `[recordings] elevenlabs ${res.status} for conversation ${source.conversationId}`
+    );
+    return null;
+  }
+  return await res.blob();
+}
+
 async function fetchUrl(url: string): Promise<Blob | null> {
   const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) {
@@ -220,6 +305,22 @@ async function fetchUrl(url: string): Promise<Blob | null> {
  * webhook: the provider would retry the whole delivery over an asset that is
  * secondary to the call record itself.
  */
+/**
+ * Why the most recent storeRecording() call failed, in a few words.
+ *
+ * A module-level variable rather than a return value because storeRecording
+ * returns a path-or-null and every caller treats null as "no audio yet" — the
+ * REASON was being thrown away, so the database recorded the same generic
+ * sentence whether the key was wrong, the provider was down, or the audio
+ * simply was not ready. Read it immediately after the call; it is overwritten
+ * by the next one.
+ */
+let lastFailure: string | null = null;
+
+export function lastRecordingFailure(): string | null {
+  return lastFailure;
+}
+
 export async function storeRecording(args: {
   source: RecordingSource;
   tenantId: string;
@@ -227,6 +328,7 @@ export async function storeRecording(args: {
   providerCallId: string;
 }): Promise<string | null> {
   const { source, tenantId, provider, providerCallId } = args;
+  lastFailure = null;
 
   let audio: Blob | null = null;
   try {
@@ -242,13 +344,22 @@ export async function storeRecording(args: {
       case "vapi":
         audio = await fetchVapiRecording(source);
         break;
+      case "elevenlabs":
+        audio = await fetchElevenLabsRecording(source);
+        break;
     }
   } catch (err) {
+    lastFailure = err instanceof Error ? `fetch threw: ${err.message}` : "fetch threw";
     console.error("[recordings] fetch threw", err);
     return null;
   }
 
-  if (!audio || audio.size === 0) return null;
+  if (!audio || audio.size === 0) {
+    // Silent before this: a zero-byte body returned null with no log and no
+    // reason, which is indistinguishable from every other failure.
+    lastFailure = lastFailure ?? "provider returned no audio";
+    return null;
+  }
 
   const path = recordingPathFor(tenantId, provider, providerCallId);
   const { error } = await createAdminClient()

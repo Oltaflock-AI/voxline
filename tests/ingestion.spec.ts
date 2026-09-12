@@ -795,3 +795,408 @@ test.describe("Vapi ingestion", () => {
     await scratch.cleanup();
   });
 });
+
+/**
+ * ============================================================================
+ * ElevenLabs ingestion
+ * ============================================================================
+ *
+ * The only provider that both signs its deliveries AND needs a path token, and
+ * the two are not redundant: the token says which agent (and therefore which
+ * ElevenLabs workspace) the delivery belongs to, and the signature proves it
+ * really came from that workspace. The route resolves the agent first for
+ * exactly that reason, so these tests cover both halves independently.
+ *
+ * This is a service-role write path that bypasses RLS, which is why spec §8
+ * puts webhook verification under "never cut".
+ */
+
+const EL_SECRET = process.env.ELEVENLABS_WEBHOOK_SECRET ?? "ci-test-secret";
+
+/** A tenant with one ElevenLabs agent, thrown away afterwards. */
+async function makeElevenLabsTenant(label: string) {
+  const db = admin();
+  const suffix = crypto.randomBytes(6).toString("hex");
+
+  const { data: tenant, error: tErr } = await db
+    .from("tenants")
+    .insert({ name: `Scratch ${label}`, slug: `scratch-el-${label}-${suffix}`, initials: "SC" })
+    .select("id")
+    .single();
+  if (tErr) throw tErr;
+
+  const providerAgentId = `agent_${suffix}`;
+  const webhookToken = crypto.randomBytes(32).toString("hex");
+  const { data: agent, error: aErr } = await db
+    .from("voice_agents")
+    .insert({
+      tenant_id: tenant.id,
+      provider: "elevenlabs",
+      provider_agent_id: providerAgentId,
+      webhook_token: webhookToken,
+      name: `Scratch ElevenLabs ${label}`,
+      status: "live",
+    })
+    .select("id")
+    .single();
+  if (aErr) throw aErr;
+
+  return {
+    tenantId: tenant.id as string,
+    agentId: agent.id as string,
+    providerAgentId,
+    webhookToken,
+    async cleanup() {
+      await db.from("tenants").delete().eq("id", tenant.id);
+    },
+  };
+}
+
+/** `t=<unix>,v0=<hmac>` over `<t>.<rawBody>`, as ElevenLabs sends it. */
+function elevenLabsSignature(body: string, secret: string, tsSecs: number) {
+  const digest = crypto
+    .createHmac("sha256", secret)
+    .update(`${tsSecs}.${body}`, "utf8")
+    .digest("hex");
+  return `t=${tsSecs},v0=${digest}`;
+}
+
+/**
+ * A minimal post_call_transcription body. Loosely typed on purpose: tests mutate
+ * it to model agents that collect nothing, dials that never connected, and
+ * transcripts carrying tool results, and an inferred literal type makes every
+ * one of those a compile error rather than a test.
+ */
+type TestPayload = {
+  type: string;
+  event_timestamp: number;
+  data: {
+    agent_id: string;
+    conversation_id: string;
+    transcript: Record<string, unknown>[];
+    metadata: Record<string, unknown>;
+    analysis: Record<string, unknown>;
+  };
+};
+
+function elevenLabsPayload(agentId: string, conversationId: string): TestPayload {
+  return {
+    type: "post_call_transcription",
+    event_timestamp: Math.floor(Date.now() / 1000),
+    data: {
+      agent_id: agentId,
+      conversation_id: conversationId,
+      transcript: [
+        { role: "agent", message: "Namaste, Priya bol rahi hoon.", time_in_call_secs: 0 },
+        { role: "user", message: "Haan boliye.", time_in_call_secs: 4 },
+      ],
+      metadata: { call_duration_secs: 140, start_time_unix_secs: Math.floor(Date.now() / 1000) - 140 },
+      analysis: {
+        transcript_summary: "Caller asked about Goa in December.",
+        data_collection_results: {
+          destination: { value: "Goa", rationale: "caller said Goa" },
+          // The legacy Rise & Shine names, which the adapter maps.
+          travel_period: { value: "December", rationale: "caller said December" },
+          num_travellers: { value: "4 adults", rationale: "caller said four" },
+          outcome: { value: "inquiry_captured", rationale: "" },
+        },
+      },
+    },
+  };
+}
+
+async function postElevenLabs(
+  token: string,
+  payload: unknown,
+  opts: { secret?: string; tsSecs?: number; signature?: string } = {}
+) {
+  const body = JSON.stringify(payload);
+  const signature =
+    opts.signature ??
+    elevenLabsSignature(
+      body,
+      opts.secret ?? EL_SECRET,
+      opts.tsSecs ?? Math.floor(Date.now() / 1000)
+    );
+  return fetch(`${APP_URL}/api/webhooks/elevenlabs/${token}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "ElevenLabs-Signature": signature },
+    body,
+  });
+}
+
+test.describe("ElevenLabs ingestion", () => {
+  test("rejects an unrecognised token", async () => {
+    const res = await postElevenLabs("z".repeat(64), { type: "post_call_transcription" });
+    expect(res.status).toBe(401);
+  });
+
+  test("rejects a valid token with a bad signature", async () => {
+    const scratch = await makeElevenLabsTenant("badsig");
+    try {
+      const res = await postElevenLabs(
+        scratch.webhookToken,
+        elevenLabsPayload(scratch.providerAgentId, "conv_badsig"),
+        { secret: "not-the-secret" }
+      );
+      expect(res.status).toBe(401);
+
+      // And nothing was written on the way to rejecting it.
+      const { count } = await admin()
+        .from("calls")
+        .select("id", { count: "exact", head: true })
+        .eq("tenant_id", scratch.tenantId);
+      expect(count).toBe(0);
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+
+  test("rejects a replayed delivery outside the timestamp window", async () => {
+    // The body never changes, so the digest stays valid forever. Only the
+    // timestamp check stops a captured delivery being replayed.
+    const scratch = await makeElevenLabsTenant("replay");
+    try {
+      const stale = Math.floor(Date.now() / 1000) - 60 * 60;
+      const res = await postElevenLabs(
+        scratch.webhookToken,
+        elevenLabsPayload(scratch.providerAgentId, "conv_replay"),
+        { tsSecs: stale }
+      );
+      expect(res.status).toBe(401);
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+
+  test("rejects a body claiming an agent from another agency", async () => {
+    const scratch = await makeElevenLabsTenant("mismatch");
+    try {
+      const res = await postElevenLabs(
+        scratch.webhookToken,
+        elevenLabsPayload("agent_someone_else", "conv_mismatch")
+      );
+      expect(res.status).toBe(401);
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+
+  test("one workspace webhook serves every agent of that agency", async () => {
+    /**
+     * An ElevenLabs webhook belongs to a WORKSPACE and each agent selects it,
+     * so Sarthak Singapore's three agents all deliver through one URL — while a
+     * Voxline URL carries a token naming one agent. The token therefore means
+     * "an agent of this agency", and the body says which.
+     *
+     * What must still hold: the call lands on the agent the BODY names, not the
+     * one the token names, and never outside the tenant.
+     */
+    const scratch = await makeElevenLabsTenant("workspace");
+    const db = admin();
+    const siblingAgentId = `agent_sibling_${crypto.randomBytes(6).toString("hex")}`;
+
+    const { data: sibling, error } = await db
+      .from("voice_agents")
+      .insert({
+        tenant_id: scratch.tenantId,
+        provider: "elevenlabs",
+        provider_agent_id: siblingAgentId,
+        name: "Second property line",
+        vertical: "real_estate",
+        status: "live",
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+
+    try {
+      const conversationId = `conv_${crypto.randomBytes(6).toString("hex")}`;
+      const res = await postElevenLabs(
+        // The FIRST agent's token…
+        scratch.webhookToken,
+        // …carrying the SECOND agent's call.
+        elevenLabsPayload(siblingAgentId, conversationId)
+      );
+      expect(res.status).toBe(200);
+
+      const { data: call } = await db
+        .from("calls")
+        .select("voice_agent_id, vertical")
+        .eq("provider_call_id", conversationId)
+        .single();
+
+      expect(call!.voice_agent_id).toBe(sibling.id);
+      // And it picked up that agent's vertical, not the token agent's.
+      expect(call!.vertical).toBe("real_estate");
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+
+  test("accepts a signed delivery, maps the legacy field names, and is idempotent", async () => {
+    const scratch = await makeElevenLabsTenant("ok");
+    const conversationId = `conv_${crypto.randomBytes(6).toString("hex")}`;
+    try {
+      const first = await postElevenLabs(
+        scratch.webhookToken,
+        elevenLabsPayload(scratch.providerAgentId, conversationId)
+      );
+      expect(first.status).toBe(200);
+
+      // Redelivery must update the same row, not add a second.
+      const second = await postElevenLabs(
+        scratch.webhookToken,
+        elevenLabsPayload(scratch.providerAgentId, conversationId)
+      );
+      expect(second.status).toBe(200);
+
+      const { data: calls } = await admin()
+        .from("calls")
+        .select("id, provider, vertical, outcome, duration_seconds, analysis, transcript")
+        .eq("tenant_id", scratch.tenantId);
+
+      expect(calls).toHaveLength(1);
+      const call = calls![0];
+      expect(call.provider).toBe("elevenlabs");
+      expect(call.vertical).toBe("travel");
+      expect(call.outcome).toBe("inquiry_captured");
+      expect(call.duration_seconds).toBe(140);
+
+      const analysis = call.analysis as Record<string, string | null>;
+      expect(analysis.destination).toBe("Goa");
+      // travel_period -> dates, num_travellers -> party_size. Without the alias
+      // table every historical Rise & Shine call would have an empty brief.
+      expect(analysis.dates).toBe("December");
+      expect(analysis.party_size).toBe("4 adults");
+
+      expect(call.transcript).toHaveLength(2);
+      expect((call.transcript as { speaker: string }[])[0].speaker).toBe("Agent");
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+
+  test("a Cal.com tool result makes the outcome a booked site visit", async () => {
+    /**
+     * The whole point of reading tool results rather than a data-collection
+     * field. Sarthak's agents book real site visits and configure no fields at
+     * all, so without this every one of those calls falls through the duration
+     * heuristic and lands on `not_a_fit` — the best outcome in the product,
+     * stored as the worst.
+     */
+    const scratch = await makeElevenLabsTenant("booked");
+    const db = admin();
+    await db
+      .from("voice_agents")
+      .update({ vertical: "real_estate" })
+      .eq("id", scratch.agentId);
+
+    const conversationId = `conv_${crypto.randomBytes(6).toString("hex")}`;
+    const payload = elevenLabsPayload(scratch.providerAgentId, conversationId);
+    // No data collection at all, exactly like the live Sarthak agents.
+    payload.data.analysis.data_collection_results = {};
+    payload.data.metadata.call_duration_secs = 139;
+    payload.data.transcript.push({
+      role: "agent",
+      message: "अभी book कर रही हूँ…",
+      time_in_call_secs: 120,
+      tool_results: [
+        {
+          tool_name: "calcom_create_booking",
+          is_error: false,
+          result_value: JSON.stringify({
+            data: { uid: "abc123uid", start: "2026-09-08T05:30:00Z" },
+          }),
+        },
+      ],
+    });
+
+    try {
+      const res = await postElevenLabs(scratch.webhookToken, payload);
+      expect(res.status).toBe(200);
+
+      const { data: call } = await db
+        .from("calls")
+        .select("outcome, lead_score")
+        .eq("provider_call_id", conversationId)
+        .single();
+
+      expect(call!.outcome).toBe("site_visit_booked");
+      // 45 for the booking, nothing for the brief, floor(139/20) = 6.
+      expect(call!.lead_score).toBe(51);
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+
+  test("a failed booking attempt is not a booking", async () => {
+    const scratch = await makeElevenLabsTenant("bookfail");
+    const conversationId = `conv_${crypto.randomBytes(6).toString("hex")}`;
+    const payload = elevenLabsPayload(scratch.providerAgentId, conversationId);
+    payload.data.analysis.data_collection_results = {};
+    payload.data.transcript.push({
+      role: "agent",
+      message: "उस टाइम पर स्लॉट available नहीं है",
+      time_in_call_secs: 90,
+      tool_results: [
+        { tool_name: "calcom_create_booking", is_error: true, result_value: "no slot" },
+      ],
+    });
+
+    try {
+      await postElevenLabs(scratch.webhookToken, payload);
+      const { data: call } = await admin()
+        .from("calls")
+        .select("outcome")
+        .eq("provider_call_id", conversationId)
+        .single();
+      expect(call!.outcome).not.toBe("site_visit_booked");
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+
+  test("a two-second dial nobody answered is voicemail, not a verdict", async () => {
+    // ElevenLabs reports `failure` on these, and calling that "not a fit"
+    // claims we assessed someone we never spoke to. Sarthak's history is
+    // roughly 500 of them.
+    const scratch = await makeElevenLabsTenant("shortdial");
+    const conversationId = `conv_${crypto.randomBytes(6).toString("hex")}`;
+    const payload = elevenLabsPayload(scratch.providerAgentId, conversationId);
+    payload.data.analysis.data_collection_results = {};
+    payload.data.analysis.call_successful = "failure";
+    payload.data.metadata.call_duration_secs = 2;
+    payload.data.transcript = [
+      { role: "agent", message: "नमस्ते, मैं प्रिया…", time_in_call_secs: 0 },
+    ];
+
+    try {
+      await postElevenLabs(scratch.webhookToken, payload);
+      const { data: call } = await admin()
+        .from("calls")
+        .select("outcome")
+        .eq("provider_call_id", conversationId)
+        .single();
+      expect(call!.outcome).toBe("voicemail");
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+
+  test("accepts and ignores post_call_audio", async () => {
+    // Audio is fetched from the conversation endpoint instead. Answering
+    // anything but 200 would make ElevenLabs retry it forever.
+    const scratch = await makeElevenLabsTenant("audio");
+    try {
+      const res = await postElevenLabs(scratch.webhookToken, {
+        type: "post_call_audio",
+        data: { agent_id: scratch.providerAgentId, conversation_id: "conv_audio" },
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).ignored).toContain("post_call_audio");
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+});

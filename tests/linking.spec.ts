@@ -6,7 +6,13 @@ import type {
   SarvamDeployment,
 } from "../src/lib/providers/sarvam-client";
 import { SarvamClientError } from "../src/lib/providers/sarvam-client";
-import { linkSarvamDeployment, sarvamWebhookUrl, verifySarvamWebhook } from "../src/lib/linking";
+import {
+  describeSetWebhookFailure,
+  linkSarvamDeployment,
+  redactWebhookToken,
+  sarvamWebhookUrl,
+  verifySarvamWebhook,
+} from "../src/lib/linking";
 
 /**
  * The wiring step, against a fake Sarvam and the real local database.
@@ -145,6 +151,79 @@ test.describe("linkSarvamDeployment", () => {
       .select("id", { count: "exact", head: true })
       .eq("tenant_id", tenantId);
     expect(count).toBe(1);
+  });
+
+  test("one tenant can hold two Sarvam agents, and re-linking still repairs", async () => {
+    /**
+     * The regression test for the multi-agent blocker.
+     *
+     * The old update-or-insert asked "does this tenant have a Sarvam agent"
+     * with a bare .maybeSingle(). Two rows make PostgREST answer 406, so the
+     * data came back null, the code took the insert branch, and the insert
+     * tripped the unique index on (provider, provider_agent_id). An agency
+     * with two lines could link neither of them.
+     *
+     * Sarthak Singapore runs one agent per property, so this is the normal
+     * case now. The second half of the test pins the behaviour that must NOT
+     * change: re-linking the SAME deployment still updates in place.
+     */
+    const tenantId = await throwawayTenant("multi");
+
+    // Ids unique to THIS test. (provider, provider_agent_id) is unique across
+    // the whole table, so reusing the default fixture's app_id would collide
+    // with the row another test in this file already owns — and the failure
+    // would read as "already linked to another agency", which is correct
+    // behaviour reported against the wrong cause.
+    const first = deployment({
+      deployment_id: `dep-multi-a-${RUN}`,
+      app_id: `app-multi-a-${RUN}`,
+      name: "First Property Line",
+    });
+    const second = deployment({
+      deployment_id: `dep-multi-b-${RUN}`,
+      app_id: `app-multi-b-${RUN}`,
+      name: "Second Property Line",
+      phone_numbers: ["+917900000002"],
+    });
+
+    const a = await linkSarvamDeployment(
+      { tenantId, deploymentId: first.deployment_id, actorUserId: ADMIN_USER, appUrl: APP_URL },
+      { client: fakeSarvam(first).client, admin: admin() }
+    );
+    expect(a.ok).toBe(true);
+
+    const b = await linkSarvamDeployment(
+      { tenantId, deploymentId: second.deployment_id, actorUserId: ADMIN_USER, appUrl: APP_URL },
+      { client: fakeSarvam(second).client, admin: admin() }
+    );
+    expect(b.ok).toBe(true);
+
+    const { data: rows } = await admin()
+      .from("voice_agents")
+      .select("id, provider_agent_id, webhook_token")
+      .eq("tenant_id", tenantId)
+      .eq("provider", "sarvam");
+
+    expect(rows).toHaveLength(2);
+    // Distinct tokens: each line authenticates as itself, and copying one
+    // would break the unique index anyway.
+    expect(new Set(rows!.map((r) => r.webhook_token)).size).toBe(2);
+
+    // Re-linking the first deployment must repair its row, not add a third.
+    const again = await linkSarvamDeployment(
+      { tenantId, deploymentId: first.deployment_id, actorUserId: ADMIN_USER, appUrl: APP_URL },
+      { client: fakeSarvam(first).client, admin: admin() }
+    );
+    expect(again.ok).toBe(true);
+    if (!again.ok || !a.ok) return;
+    expect(again.agentId).toBe(a.agentId);
+
+    const { count } = await admin()
+      .from("voice_agents")
+      .select("id", { count: "exact", head: true })
+      .eq("tenant_id", tenantId)
+      .eq("provider", "sarvam");
+    expect(count).toBe(2);
   });
 
   test("refuses to link an app_id another agency already owns", async () => {
@@ -304,5 +383,61 @@ test.describe("verifySarvamWebhook", () => {
       .single();
     expect(after?.linked_at).toBeNull();
     expect(after?.webhook_verified_at).toBeNull();
+  });
+});
+
+/**
+ * The redactor exists so a provider's error body can be logged safely. If it
+ * ever stops matching the URL shape, the webhook token starts appearing in
+ * production logs and nothing else would notice.
+ */
+test.describe("redactWebhookToken", () => {
+  test("strips the token from a webhook URL but leaves the rest readable", () => {
+    const token = "4e271e59f8f14029a16cd3e07ce081fc3908b2fa9cfc431b890cdf2ecdc623b3";
+    const body = JSON.stringify({
+      detail: [{ msg: "invalid", input: `https://voxline.oltaflock.ai/api/webhooks/sarvam/${token}` }],
+    });
+    const out = redactWebhookToken(body);
+    expect(out).not.toContain(token);
+    expect(out).toContain("/api/webhooks/sarvam/<redacted>");
+    expect(out).toContain("invalid");
+  });
+
+  test("leaves an unrelated long id alone", () => {
+    const out = redactWebhookToken('{"deployment_id":"Voxline-Dem-e9d47cba-bfc5"}');
+    expect(out).toContain("Voxline-Dem-e9d47cba-bfc5");
+  });
+
+  test("caps the length so a huge body cannot flood the log", () => {
+    expect(redactWebhookToken("x".repeat(5000)).length).toBe(1200);
+  });
+});
+
+/**
+ * The message a failed link shows. It is the only thing standing between a
+ * person and an hour of guessing, which is what the first vague version cost.
+ */
+test.describe("describeSetWebhookFailure", () => {
+  const activeBody = JSON.stringify({
+    error: {
+      message: "(422) Invalid Parameter",
+      code: 422,
+      data: { details: "Only paused deployments can be edited. Current status: 'active'." },
+    },
+  });
+
+  test("names the paused-deployment rule and the action to take", () => {
+    const msg = describeSetWebhookFailure(new SarvamClientError(422, activeBody, "https://x"));
+    expect(msg).toContain("PAUSED");
+    expect(msg).toContain("Pause it in the Sarvam console");
+  });
+
+  test("falls back to the generic wording for an unrecognised refusal", () => {
+    const other = new SarvamClientError(422, '{"error":{"data":{"details":"something else"}}}', "https://x");
+    expect(describeSetWebhookFailure(other)).toContain("Sarvam rejected the webhook update");
+  });
+
+  test("survives a non-Sarvam error without throwing", () => {
+    expect(describeSetWebhookFailure(new Error("boom"))).toContain("not linked");
   });
 });

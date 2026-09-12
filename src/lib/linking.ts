@@ -41,6 +41,47 @@ export function sarvamWebhookUrl(appUrl: string, token: string): string {
   return `${appUrl.replace(/\/+$/, "")}/api/webhooks/sarvam/${token}`;
 }
 
+/**
+ * Strip the webhook token out of anything before it reaches a log.
+ *
+ * `/api/webhooks/sarvam/<64 hex>` — the token is the only thing authenticating
+ * that provider's calls, so it must never be logged, and a provider error body
+ * is exactly the place it can reappear without anyone intending it. Matches the
+ * path shape rather than a bare hex run, so an unrelated 64-character id in a
+ * payload is left readable.
+ */
+/**
+ * Turn a failed webhook write into something a person can act on.
+ *
+ * The first real attempt said only "Sarvam rejected the webhook update", and an
+ * hour went into hunting an inbound-webhook limitation that platform_docs
+ * warned about. The actual reason was in the body all along:
+ *
+ *   "Only paused deployments can be edited. Current status: 'active'."
+ *
+ * A message that names the next action costs nothing and saves that hour. The
+ * 422 is matched on its text rather than its status because 422 is Sarvam's
+ * generic "Invalid Parameter" and will mean other things too; anything
+ * unrecognised keeps the old wording rather than guessing.
+ */
+export function describeSetWebhookFailure(e: unknown): string {
+  const saved = "The agent record was saved but is not linked.";
+  if (e instanceof SarvamClientError && /only paused deployments/i.test(e.body)) {
+    return (
+      "Sarvam only lets a PAUSED deployment be edited, and this one is active. " +
+      "Pause it in the Sarvam console, press Connect again, then resume it. " +
+      saved
+    );
+  }
+  return `Sarvam rejected the webhook update. ${saved}`;
+}
+
+export function redactWebhookToken(text: string): string {
+  return text
+    .replace(/(\/api\/webhooks\/[a-z]+\/)[A-Za-z0-9_-]{16,}/g, "$1<redacted>")
+    .slice(0, 1200);
+}
+
 export async function linkSarvamDeployment(
   input: {
     tenantId: string;
@@ -81,9 +122,25 @@ export async function linkSarvamDeployment(
     };
   }
 
-  // 1b. Write the row. Update the tenant's existing Sarvam agent if there is
-  // one — an agency has one line, and re-linking should repair it, not add a
-  // second. Insert otherwise. The webhook token comes from the column default.
+  // 1b. Write the row. Update THIS deployment's agent if the tenant already
+  // has it, insert otherwise. The webhook token comes from the column default.
+  //
+  // Keyed on the deployment, not on (tenant, provider). The old version asked
+  // "does this tenant have a Sarvam agent" because an agency was assumed to
+  // have one line — and that assumption broke twice over:
+  //
+  //   * It could not tell "re-link the same deployment" (repair the row) from
+  //     "link a second deployment" (add an agent). Both looked identical.
+  //   * With two Sarvam agents on one tenant, `.maybeSingle()` over two rows
+  //     makes PostgREST answer 406, so `data` came back null, the code took the
+  //     insert branch, and the insert then tripped the unique index on
+  //     (provider, provider_agent_id). An agency with two lines could not link
+  //     either of them.
+  //
+  // Sarthak Singapore is one client with an agent per property, so this is now
+  // the normal case rather than the exotic one. `owner` above already resolved
+  // the row by (provider, provider_agent_id) — the actual unique index — so
+  // reuse it rather than asking a second, weaker question.
   const fields = {
     name: deployment.name ?? `Sarvam ${deployment.deployment_id}`,
     provider: "sarvam" as const,
@@ -92,12 +149,7 @@ export async function linkSarvamDeployment(
     phone_number: deployment.phone_numbers[0] ?? null,
   };
 
-  const { data: existing } = await admin
-    .from("voice_agents")
-    .select("id")
-    .eq("tenant_id", input.tenantId)
-    .eq("provider", "sarvam")
-    .maybeSingle();
+  const existing = owner && owner.tenant_id === input.tenantId ? owner : null;
 
   const write = existing
     ? admin.from("voice_agents").update(fields).eq("id", existing.id)
@@ -121,11 +173,26 @@ export async function linkSarvamDeployment(
     await client.setWebhook(deployment.deployment_id, url);
     after = await client.getDeployment(deployment.deployment_id);
   } catch (e) {
-    console.error("[link] sarvam setWebhook failed", e instanceof Error ? e.message : e);
-    return {
-      ok: false,
-      error: "Sarvam rejected the webhook update. The agent record was saved but is not linked.",
-    };
+    // Log Sarvam's REASON, not just its status code.
+    //
+    // The first real link attempt (2026-09-05, production, deployment
+    // Voxline-Dem-e9d47cba-bfc5) returned 422: the endpoint exists and the key
+    // was accepted, so Sarvam understood the request and refused the content.
+    // Which is the whole question — platform_docs/sarvam.md records that an
+    // inbound deployment has no webhook field in the console at all, and that
+    // the working path for inbound is an agent-level `on_end` HTTPS tool. If
+    // that is why this 422s, Sarvam's body says so and we could not see it,
+    // because only `e.message` was logged and the body was dropped.
+    //
+    // The body is redacted first. A 422 commonly echoes the offending input
+    // back, and the input here is the webhook URL, whose last path segment is
+    // the token that authenticates every call this agent will ever send.
+    console.error(
+      "[link] sarvam setWebhook failed",
+      e instanceof Error ? e.message : e,
+      e instanceof SarvamClientError ? `body=${redactWebhookToken(e.body)}` : ""
+    );
+    return { ok: false, error: describeSetWebhookFailure(e) };
   }
 
   const sameNumbers = (a: string[], b: string[]) =>
