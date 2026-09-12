@@ -9,7 +9,7 @@ import type { MembershipRole } from "@/lib/tenant";
  * Action posted by a plain <form>, so this whole component stays on the server
  * and ships no JavaScript — and it still works with JS disabled.
  */
-export async function UserChip({ role }: { role: MembershipRole }) {
+export async function UserChip({ role, isAdmin = false }: { role: MembershipRole; isAdmin?: boolean }) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -36,7 +36,7 @@ export async function UserChip({ role }: { role: MembershipRole }) {
         <span className="avatar">{initials}</span>
         <span className="who">
           <b>{name}</b>
-          <span>{role === "owner" ? "Owner" : "Member"} · sign out</span>
+          <span>{isAdmin ? "Platform admin" : role === "owner" ? "Owner" : "Member"} · sign out</span>
         </span>
         <svg
           width="14"

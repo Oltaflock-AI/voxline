@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createTenantClient } from "@/lib/supabase/tenant";
 import type { CallOutcome } from "@/lib/outcomes";
 
 import { OUTCOME_META, OUTCOME_ORDER } from "@/lib/outcomes";
@@ -110,7 +110,7 @@ export async function getOverviewMetrics(
   tenantId: string,
   days = 7
 ): Promise<OverviewMetrics> {
-  const supabase = await createClient();
+  const supabase = await createTenantClient(tenantId);
 
   const now = new Date();
   const today = startOfDay(now);
@@ -413,7 +413,7 @@ export async function getOutcomeCounts(
   tenantId: string,
   voiceAgentId?: string | null
 ): Promise<Record<string, number>> {
-  const supabase = await createClient();
+  const supabase = await createTenantClient(tenantId);
   const { data, error } = await supabase.rpc("call_outcome_counts", {
     p_tenant_id: tenantId,
     // Omitted rather than passed as null, because the generated Args type

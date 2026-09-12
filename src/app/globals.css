@@ -1,53 +1,7 @@
 @import "tailwindcss";
 
-/* ============================================================
-   Voxline "Deep Ink" design tokens.
-   Source of truth: docs/Voxline-UI-Prototype.html — copied verbatim.
-   Dark-first: :root is the dark theme, [data-theme="light"] overrides.
-   ============================================================ */
 :root {
-  /* --- surfaces --- */
-  --bg: #06090c;
-  --bg-2: #080c11;
-  --surface: #0c1116;
-  --surface-2: #111820;
-  --surface-3: #18212b;
-  --overlay: rgba(4, 7, 10, 0.72);
-
-  /* --- lines --- */
-  --border: rgba(255, 255, 255, 0.07);
-  --border-2: rgba(255, 255, 255, 0.13);
-  --border-3: rgba(255, 255, 255, 0.22);
-
-  /* --- ink --- */
-  --text: #edf2f5;
-  --text-2: #aebcc6;
-  --muted: #77848f;
-  --faint: #4b5761;
-
-  /* --- brand --- */
-  --accent: #14e0c0;
-  --accent-2: #63e6ff;
-  --accent-ink: #03120f;
-  --accent-soft: rgba(20, 224, 192, 0.11);
-  --accent-line: rgba(20, 224, 192, 0.32);
-  --accent-text: #5fedd6;
-
-  /* --- semantic --- */
-  --positive: #3bd68b;
-  --positive-soft: rgba(59, 214, 139, 0.13);
-  --warning: #f5c451;
-  --warning-soft: rgba(245, 196, 81, 0.13);
-  --negative: #ff6e6e;
-  --negative-soft: rgba(255, 110, 110, 0.13);
-  --neutral-soft: rgba(160, 178, 190, 0.11);
-
-  /* --- elevation --- */
-  --sh-1: 0 1px 2px rgba(0, 0, 0, 0.45);
-  --sh-2: 0 10px 30px -8px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.03) inset;
-  --sh-3: 0 40px 80px -24px rgba(0, 0, 0, 0.75), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
-  --glow: 0 0 0 1px var(--accent-line), 0 0 32px -6px rgba(20, 224, 192, 0.35);
-
+  color-scheme: light;
   /* --- geometry (8pt) --- */
   --r-xs: 8px;
   --r-sm: 11px;
@@ -56,25 +10,7 @@
   --r-xl: 28px;
   --r-pill: 999px;
 
-  /* --- painted decoration --- */
-  --grad: linear-gradient(135deg, #14e0c0, #63e6ff);
-  --grad-soft: linear-gradient(135deg, rgba(20, 224, 192, 0.16), rgba(99, 230, 255, 0.1));
-  --grad-bar: linear-gradient(180deg, #5fedd6, #0e9e89);
-  --nav-bg: rgba(8, 12, 17, 0.68);
-  --bloom:
-    radial-gradient(760px 380px at 8% -10%, rgba(20, 224, 192, 0.14), transparent 62%),
-    radial-gradient(900px 460px at 92% -14%, rgba(99, 230, 255, 0.11), transparent 58%);
-  --grid-line: rgba(255, 255, 255, 0.045);
-  --scrub: rgba(255, 255, 255, 0.14);
-  /* material: glass fill, inner highlight, gradient hairline */
-  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012));
-  --hairline: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.02) 40%, transparent);
-  --inner-hl: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --spot: rgba(20, 224, 192, 0.1);
-  --skeleton: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2));
-}
 
-[data-theme="light"] {
   --bg: #f4f6f8;
   --bg-2: #ffffff;
   --surface: #ffffff;
@@ -352,15 +288,7 @@ section.block{padding:72px 0;position:relative;scroll-margin-top:92px}
 }
 .rule{height:1px;background:var(--border);border:0}
 
-.theme-toggle{
-  display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;
-  border-radius:var(--r-sm);border:1px solid var(--border);background:var(--surface);
-  color:var(--muted);transition:color .15s,border-color .15s,background .15s;flex-shrink:0;
-}
-.theme-toggle:hover{color:var(--text);border-color:var(--border-2);background:var(--surface-2)}
-.theme-toggle svg{width:16px;height:16px}
-[data-theme="light"] .i-sun{display:none}
-[data-theme="dark"] .i-moon{display:none}
+
 
 /* ---------- brand mark ---------- */
 .logo{display:inline-flex;align-items:center;gap:11px;font-weight:600;font-size:13px;
@@ -1518,3 +1446,6 @@ th.r{text-align:right;padding-right:0}
 .toast svg{width:15px;height:15px;color:var(--accent)}
 
 /* preview switcher: dev aid, strip in production */
+
+.admin-view-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 24px; background: var(--accent-soft); border-bottom: 1px solid var(--accent-line); color: var(--accent-text); }
+.admin-view-banner nav { display: flex; flex-wrap: wrap; gap: 12px; margin-left: auto; }

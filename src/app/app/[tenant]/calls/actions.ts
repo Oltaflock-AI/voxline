@@ -1,15 +1,17 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
+import { createTenantClient } from "@/lib/supabase/tenant";
+import { requireTenant } from "@/lib/tenant";
 import {
   retrySarvamRecording,
   type RecordingStatus,
 } from "@/lib/recording-retry";
 
 export async function getRecordingStatus(
-  callId: string
+  callId: string, tenantSlug: string
 ): Promise<RecordingStatus> {
-  const supabase = await createClient();
+  const { tenant } = await requireTenant(tenantSlug);
+  const supabase = await createTenantClient(tenant.id);
 
   // Authorise with the caller's RLS-scoped client before the retry helper uses
   // the service role. A guessed call id must never become a way to probe or
@@ -18,6 +20,7 @@ export async function getRecordingStatus(
     .from("calls")
     .select("id, recording_path, recording_status")
     .eq("id", callId)
+    .eq("tenant_id", tenant.id)
     .maybeSingle();
 
   if (!call) return "unavailable";
@@ -36,26 +39,25 @@ export async function getRecordingStatus(
  * into the page, so a stale HTML page (or a shared screenshot of the DOM)
  * cannot hand someone a working link an hour later.
  *
- * Ownership is enforced twice on purpose:
- *   1. the `calls` lookup runs on the user's own client, so RLS filters it
- *   2. the storage policy in 20260828120200_storage.sql re-checks the tenant
- *      from the object path
- * Either alone would do. Both means a bug in one is not a breach.
+ * The selected tenant is verified before querying the call. Members also
+ * retain database and storage RLS; verified platform admins use the admin view.
  */
 export async function getRecordingUrl(
-  callId: string
+  callId: string, tenantSlug: string
 ): Promise<{ url: string | null; error: string | null }> {
-  const supabase = await createClient();
+  const { tenant } = await requireTenant(tenantSlug);
+  const supabase = await createTenantClient(tenant.id);
 
   const { data: call } = await supabase
     .from("calls")
     .select("recording_path")
     .eq("id", callId)
+    .eq("tenant_id", tenant.id)
     .maybeSingle();
 
   // Either the call is not ours (RLS hid it) or there is no recording.
   // Same response for both — we do not confirm the row exists.
-  if (!call?.recording_path) {
+  if (!call?.recording_path || !call.recording_path.startsWith(`${tenant.id}/`)) {
     return { url: null, error: "No recording is available for this call." };
   }
 

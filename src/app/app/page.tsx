@@ -11,14 +11,10 @@ import { logout } from "@/app/login/actions";
  */
 export default async function AppIndex() {
   const user = await requireUser();
+  if (await isPlatformAdmin(user.id)) redirect("/admin");
   const slug = await defaultTenantSlug();
 
   if (slug) redirect(`/app/${slug}`);
-
-  // A platform admin has no membership by design, so this is the page they
-  // land on if they ever type /app — send them where they actually belong
-  // rather than telling staff to "ask your Voxline contact".
-  if (await isPlatformAdmin(user.id)) redirect("/admin");
 
   return (
     <main className="content">

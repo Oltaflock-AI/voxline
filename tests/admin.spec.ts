@@ -204,3 +204,73 @@ test.describe("admin console works", () => {
     await expect(resume).toHaveAttribute("title", "Verify the Sarvam webhook first");
   });
 });
+
+
+test("platform admin can browse agency dashboards without membership", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.addInitScript(() => localStorage.setItem("vx-theme", "dark"));
+  await login(page, "admin@voxline.test");
+  await page.goto("/admin/agencies");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  const links = await page.getByRole("link", { name: "Open dashboard", exact: true }).evaluateAll(
+    nodes => nodes.map(node => node.getAttribute("href")!)
+  );
+  expect(links.length).toBeGreaterThan(1);
+  // Cover each seeded agency: two populated dashboards and one empty account.
+  // Local databases may also retain hundreds of provider-test fixtures.
+  for (const href of ["/app/blueharbor", "/app/wanderlux", "/app/coastline"]) {
+    expect(links).toContain(href);
+    for (const tab of ["", "/calls", "/pipeline", "/agent", "/billing"]) {
+      const response = await page.goto(href + tab);
+      expect(response?.status()).toBe(200);
+      await expect(page.getByRole("navigation", { name: "Admin dashboard navigation" })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await expect(page.getByText("Platform admin · sign out")).toBeVisible();
+    }
+  }
+  await page.getByRole("link", { name: "All agencies", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/agencies$/);
+});
+
+
+test("admin pipeline writes stay scoped to the selected agency", async ({ page }) => {
+  await login(page, "admin@voxline.test");
+  const db = admin();
+  const { data: leads, error } = await db.from("leads").select("id, stage, position, tenant_id").in("tenant_id", ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"]);
+  expect(error).toBeNull();
+  const blue = leads!.filter(row => row.tenant_id.startsWith("1111"));
+  const other = leads!.find(row => row.tenant_id.startsWith("2222"))!;
+  expect(blue.length).toBeGreaterThan(0);
+  try {
+    await page.goto("/app/blueharbor/pipeline");
+    const select = page.getByLabel("Pipeline stage").first();
+    const before = await select.inputValue();
+    const next = before === "quoted" ? "booked" : "quoted";
+    const requestPromise = page.waitForRequest(request => request.method() === "POST" && !!request.headers()["next-action"]);
+    await select.selectOption(next);
+    const request = await requestPromise;
+    await expect(select).toBeEnabled();
+    const body = JSON.parse(request.postData()!);
+    const movedId = body[0];
+    const { data: moved } = await db.from("leads").select("stage").eq("id", movedId).single();
+    expect(moved?.stage).toBe(next);
+    body[0] = other.id;
+    const response = await page.request.post(request.url(), { headers: { "next-action": request.headers()["next-action"], "content-type": request.headers()["content-type"] }, data: JSON.stringify(body) });
+    expect(await response.text()).toContain("Could not move that lead");
+    const { data: untouched } = await db.from("leads").select("stage,position").eq("id", other.id).single();
+    expect(untouched).toEqual({ stage: other.stage, position: other.position });
+  } finally {
+    for (const row of blue) await db.from("leads").update({ stage: row.stage, position: row.position }).eq("id", row.id);
+  }
+});
+
+test("client cannot enter another agency dashboard or see admin controls", async ({ page }) => {
+  await login(page, "marco@voxline.test");
+  await expect(page.getByRole("navigation", { name: "Admin dashboard navigation" })).toHaveCount(0);
+  for (const tab of ["", "/calls", "/pipeline", "/agent", "/billing"]) {
+    await page.goto("/app/wanderlux" + tab);
+    await expect(page.getByText("We couldn’t find that page", { exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Admin dashboard navigation" })).toHaveCount(0);
+  }
+});

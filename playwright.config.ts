@@ -17,8 +17,17 @@ import dotenv from "dotenv";
 dotenv.config({ path: ".env.development.local" });
 dotenv.config({ path: ".env.local" });
 
+const testBaseURL = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3107";
+for (const url of [testBaseURL, process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""]) {
+  if (!["localhost", "127.0.0.1"].includes(new URL(url).hostname)) {
+    throw new Error("Dashboard tests require a local app and local Supabase database");
+  }
+}
+
 export default defineConfig({
   testDir: "./tests",
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
   fullyParallel: true,
   // A test that only passes when it runs alone is a test that will flake in
   // CI. Fail the build rather than letting one through.
@@ -27,7 +36,7 @@ export default defineConfig({
   reporter: process.env.CI ? "github" : "list",
 
   use: {
-    baseURL: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
+    baseURL: testBaseURL,
     trace: "on-first-retry",
   },
 
@@ -36,8 +45,8 @@ export default defineConfig({
   // Reuses a dev server if one is already up, so running these locally does
   // not fight the server you already have open.
   webServer: {
-    command: "npm run dev",
-    url: "http://localhost:3000/login",
+    command: `npm run dev -- --port ${new URL(testBaseURL).port || "3107"}`,
+    url: `${testBaseURL}/login`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },

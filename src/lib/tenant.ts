@@ -1,3 +1,6 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { isPlatformAdmin } from "@/lib/admin";
 import { cache } from "react";
 import { redirect, notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -12,6 +15,7 @@ export type TenantSummary = Pick<
   "id" | "name" | "slug" | "initials" | "status"
 > & {
   role: MembershipRole;
+  isAdmin?: boolean;
   planName: Plan["name"] | null;
 };
 
@@ -46,6 +50,7 @@ export const requireUser = cache(async () => {
 
 /**
  * Every tenant the signed-in user can reach. Drives the switcher.
+ * Verified platform admins can open every agency in the admin dashboard view.
  *
  * The explicit `.eq("user_id", ...)` is redundant with RLS on `memberships`,
  * and that is the point — AGENTS.md ground rule: "RLS is the enforcement
@@ -55,6 +60,15 @@ export const requireUser = cache(async () => {
 export const getUserTenants = cache(async (): Promise<TenantSummary[]> => {
   const supabase = await createClient();
   const user = await requireUser();
+
+  if (await isPlatformAdmin(user.id)) {
+    const { data, error } = await createAdminClient().from("tenants")
+      .select("id, name, slug, initials, status, plans(name)").order("name");
+    if (error) throw error;
+    return (data ?? []).map(({ plans, ...tenant }) => ({
+      ...tenant, role: "owner" as const, isAdmin: true, planName: plans?.name ?? null,
+    }));
+  }
 
   const { data, error } = await supabase
     .from("memberships")

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { createTenantClient } from "@/lib/supabase/tenant";
 import { requireTenant } from "@/lib/tenant";
 import { CallList } from "@/components/call/call-list";
 import { CallSearch } from "@/components/call/call-search";
@@ -34,7 +34,7 @@ export default async function CallsPage(
   const { tenant } = await requireTenant(slug);
   const { filter, page, q, band, agent } = await props.searchParams;
 
-  const supabase = await createClient();
+  const supabase = await createTenantClient(tenant.id);
 
   // The agency's agents, needed before the query so `agent` can be validated
   // against real ids rather than trusted. RLS scopes this to the tenant, and

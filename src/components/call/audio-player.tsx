@@ -17,11 +17,13 @@ import { WaveLoader } from "@/components/logo";
  */
 export function AudioPlayer({
   callId,
+  tenantSlug,
   durationSeconds,
   hasRecording,
   recordingStatus,
 }: {
   callId: string;
+  tenantSlug: string;
   durationSeconds: number;
   hasRecording: boolean;
   recordingStatus: RecordingStatus;
@@ -70,7 +72,7 @@ export function AudioPlayer({
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     async function check() {
-      const next = await getRecordingStatus(callId);
+      const next = await getRecordingStatus(callId, tenantSlug);
       if (cancelled) return;
       setStatus(next);
       if (next === "pending") timer = setTimeout(check, 10_000);
@@ -81,7 +83,7 @@ export function AudioPlayer({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [callId, status]);
+  }, [callId, tenantSlug, status]);
 
   async function toggle() {
     if (status !== "ready") return;
@@ -94,7 +96,7 @@ export function AudioPlayer({
 
     if (!url) {
       setLoading(true);
-      const res = await getRecordingUrl(callId);
+      const res = await getRecordingUrl(callId, tenantSlug);
       setLoading(false);
       if (!res.url) {
         setError(res.error);

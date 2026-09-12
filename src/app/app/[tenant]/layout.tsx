@@ -1,8 +1,8 @@
-import { createClient } from "@/lib/supabase/server";
+import { createTenantClient } from "@/lib/supabase/tenant";
 import { requireTenant, requireUser } from "@/lib/tenant";
 import { Logo, WaveLoader } from "@/components/logo";
 import { TenantSwitcher } from "@/components/tenant-switcher";
-import { ThemeToggle } from "@/components/theme-toggle";
+import Link from "next/link";
 import { SidebarNav, MobileTabs, TopbarTab } from "@/components/sidebar-nav";
 import { UserChip } from "@/components/user-chip";
 import { ToastProvider } from "@/components/toast";
@@ -23,7 +23,7 @@ export default async function TenantLayout(props: LayoutProps<"/app/[tenant]">) 
   await requireUser();
   const { tenant, tenants } = await requireTenant(slug);
 
-  const supabase = await createClient();
+  const supabase = await createTenantClient(tenant.id);
 
   // head:true returns no rows, just the count — we only want the number.
   // Explicit .eq() on tenant_id even though RLS already scopes these:
@@ -82,7 +82,7 @@ export default async function TenantLayout(props: LayoutProps<"/app/[tenant]">) 
         />
 
         <div className="side-foot">
-          <UserChip role={tenant.role} />
+          <UserChip role={tenant.role} isAdmin={tenant.isAdmin} />
         </div>
       </aside>
 
@@ -99,10 +99,17 @@ export default async function TenantLayout(props: LayoutProps<"/app/[tenant]">) 
               {agentLive && <WaveLoader />}{" "}
               <span>{agentStatusLabel}</span>
             </div>
-            <ThemeToggle />
+
           </div>
         </header>
 
+        {tenant.isAdmin && <div className="admin-view-banner">
+          <strong>Admin view · {tenant.name}</strong>
+          <nav aria-label="Admin dashboard navigation">
+            <Link href="/admin/agencies">All agencies</Link>
+            <Link href={`/admin/agencies/${tenant.id}`}>Manage agency</Link>
+          </nav>
+        </div>}
         <MobileTabs
           tenantSlug={tenant.slug}
           callCount={callCount ?? 0}

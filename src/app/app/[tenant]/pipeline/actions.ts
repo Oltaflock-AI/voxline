@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
+import { createTenantClient } from "@/lib/supabase/tenant";
+import { requireTenant } from "@/lib/tenant";
+import { STAGES } from "@/lib/stages";
 import type { LeadStage } from "@/lib/stages";
 
 export type MoveLeadState = { error: string | null };
@@ -15,7 +17,9 @@ export async function moveLead(
   stage: LeadStage,
   tenantSlug: string
 ): Promise<MoveLeadState> {
-  const supabase = await createClient();
+  const { tenant } = await requireTenant(tenantSlug);
+  if (!STAGES.some((item) => item.key === stage)) return { error: "Invalid pipeline stage." };
+  const supabase = await createTenantClient(tenant.id);
 
   // Look up which agency this lead actually belongs to, from the row itself
   // — not from anything passed in. A user can belong to more than one agency
@@ -25,6 +29,7 @@ export async function moveLead(
   const { data: lead } = await supabase
     .from("leads")
     .select("tenant_id")
+    .eq("tenant_id", tenant.id)
     .eq("id", leadId)
     .maybeSingle();
 
@@ -44,6 +49,7 @@ export async function moveLead(
   const { error } = await supabase
     .from("leads")
     .update({ stage, position: count ?? 0 })
+    .eq("tenant_id", tenant.id)
     .eq("id", leadId);
 
   if (error) {

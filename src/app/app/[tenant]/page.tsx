@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { createTenantClient } from "@/lib/supabase/tenant";
 import { requireTenant } from "@/lib/tenant";
 import { getOverviewMetrics } from "@/lib/metrics";
 import { KpiCard } from "@/components/kpi-card";
@@ -18,7 +18,7 @@ export default async function OverviewPage(props: PageProps<"/app/[tenant]">) {
   const { tenant: slug } = await props.params;
   const { tenant } = await requireTenant(slug);
 
-  const supabase = await createClient();
+  const supabase = await createTenantClient(tenant.id);
 
   const [metrics, { data: recent }] = await Promise.all([
     getOverviewMetrics(tenant.id),

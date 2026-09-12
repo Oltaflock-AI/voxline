@@ -44,7 +44,7 @@ export function TenantSwitcher({
   function switchTo(slug: string) {
     setOpen(false);
     // Keep the current tab when switching agency: /app/a/calls -> /app/b/calls
-    const rest = pathname.split("/").slice(3).join("/");
+    const rest = pathname.split("/")[3] ?? "";
     router.push(`/app/${slug}${rest ? `/${rest}` : ""}`);
   }
 

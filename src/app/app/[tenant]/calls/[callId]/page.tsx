@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { createTenantClient } from "@/lib/supabase/tenant";
 import { requireTenant } from "@/lib/tenant";
 import { OUTCOME_META } from "@/lib/outcomes";
 import {
@@ -33,7 +33,7 @@ export default async function CallDetailPage(
 ) {
   const { tenant: slug, callId } = await props.params;
   const { tenant } = await requireTenant(slug);
-  const supabase = await createClient();
+  const supabase = await createTenantClient(tenant.id);
 
   const [{ data: call }, { data: lead }] = await Promise.all([
     supabase
@@ -118,7 +118,7 @@ export default async function CallDetailPage(
               </div>
               <span className="card-sub">Private · only your agency can listen</span>
             </div>
-            <AudioPlayer
+            <AudioPlayer tenantSlug={tenant.slug}
               callId={call.id}
               durationSeconds={call.duration_seconds}
               hasRecording={Boolean(call.recording_path)}

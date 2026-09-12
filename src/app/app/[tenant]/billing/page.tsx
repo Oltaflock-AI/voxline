@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createTenantClient } from "@/lib/supabase/tenant";
 import { requireTenant } from "@/lib/tenant";
 import { UsageBar } from "@/components/usage-bar";
 
@@ -28,7 +28,7 @@ export default async function BillingPage(
   const { tenant: slug } = await props.params;
   const { tenant } = await requireTenant(slug);
 
-  const supabase = await createClient();
+  const supabase = await createTenantClient(tenant.id);
 
   const [{ data: tenantRow }, { data: usage }, { data: invoices }] =
     await Promise.all([

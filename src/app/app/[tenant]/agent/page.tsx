@@ -1,4 +1,5 @@
-import { createClient } from "@/lib/supabase/server";
+import Link from "next/link";
+import { createTenantClient } from "@/lib/supabase/tenant";
 import type { Database } from "@/lib/supabase/database.types";
 import { requireTenant } from "@/lib/tenant";
 import { ChangeRequestModal } from "@/components/change-request-modal";
@@ -29,7 +30,7 @@ export default async function AgentPage(
   const { tenant: slug } = await props.params;
   const { tenant } = await requireTenant(slug);
 
-  const supabase = await createClient();
+  const supabase = await createTenantClient(tenant.id);
   const [{ data: agentRows }, { data: openRequest }] = await Promise.all([
     // Every agent, oldest first. An agency can run more than one line — Sarthak
     // Singapore has one per property — and `.limit(1)` with no ORDER BY showed
@@ -82,7 +83,7 @@ export default async function AgentPage(
           </p>
         </div>
 
-        <AgentRequestForm tenantSlug={tenant.slug} tenantId={tenant.id} />
+        {tenant.isAdmin ? <Link className="btn" href={`/admin/agencies/${tenant.id}`}>Set up agent</Link> : <AgentRequestForm tenantSlug={tenant.slug} tenantId={tenant.id} />}
       </section>
     );
   }
@@ -115,10 +116,11 @@ export default async function AgentPage(
           agent={agent}
           tenantSlug={tenant.slug}
           showName={agents.length > 1}
+          isAdmin={tenant.isAdmin}
         />
       ))}
 
-      <DocumentUpdateForm tenantSlug={tenant.slug} tenantId={tenant.id} />
+      {!tenant.isAdmin && <DocumentUpdateForm tenantSlug={tenant.slug} tenantId={tenant.id} />}
     </section>
   );
 }
@@ -135,10 +137,12 @@ function AgentConfigCard({
   agent,
   tenantSlug,
   showName,
+  isAdmin,
 }: {
   agent: VoiceAgentRow;
   tenantSlug: string;
   showName: boolean;
+  isAdmin?: boolean;
 }) {
   const hours = agent.business_hours as {
     days?: string;
@@ -181,7 +185,7 @@ function AgentConfigCard({
     <div className="card card-pad">
       <div className="card-head" style={{ alignItems: "center" }}>
         <h3>{showName ? agent.name : "Agent configuration"}</h3>
-        <ChangeRequestModal tenantSlug={tenantSlug} />
+        {!isAdmin && <ChangeRequestModal tenantSlug={tenantSlug} />}
       </div>
       <dl className="kv">
         {rows.map(([k, v]) => (

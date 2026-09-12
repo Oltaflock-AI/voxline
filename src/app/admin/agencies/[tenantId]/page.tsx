@@ -85,7 +85,10 @@ export default async function AdminAgencyPage(
             {new Date(tenant.created_at).toLocaleDateString()}
           </p>
         </div>
-        {agents.length === 1 && <AgentStatusButton agent={agents[0]} />}
+        <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <Link className="btn sm" href={`/app/${tenant.slug}`}>Open dashboard</Link>
+          {agents.length === 1 && <AgentStatusButton agent={agents[0]} />}
+        </div>
       </div>
 
       <div className="admin-stats">

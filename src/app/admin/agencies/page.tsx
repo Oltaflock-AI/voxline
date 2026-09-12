@@ -146,6 +146,7 @@ export default async function AdminAgenciesPage(
                     )}
                   </td>
                   <td className="r">
+                    <Link className="btn-ghost sm" href={`/app/${t.slug}`}>Open dashboard</Link>
                     {/* Pause/Resume only when there is one agent to act on. A
                         single button that pauses an arbitrary one of three
                         lines is a foot-gun; with several, the detail page has

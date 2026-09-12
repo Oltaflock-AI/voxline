@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createTenantClient } from "@/lib/supabase/tenant";
 import { requireTenant } from "@/lib/tenant";
 import { STAGES } from "@/lib/stages";
 import { LeadCard } from "@/components/pipeline/lead-card";
@@ -20,7 +20,7 @@ export default async function PipelinePage(
   const { tenant: slug } = await props.params;
   const { tenant } = await requireTenant(slug);
 
-  const supabase = await createClient();
+  const supabase = await createTenantClient(tenant.id);
   const { data: leads } = await supabase
     .from("leads")
     .select("*")

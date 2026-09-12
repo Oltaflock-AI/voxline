@@ -48,6 +48,7 @@ test("protected routes bounce a signed-out visitor to login", async ({ page }) =
 test("a call opens a dedicated page with its transcript and trip brief", async ({ page }) => {
   await login(page);
   await page.getByRole("link", { name: /^Calls/ }).click();
+  await expect(page).toHaveURL(/\/calls$/);
 
   await page.locator(".call-head").first().click();
 
@@ -115,13 +116,15 @@ test("agent setup is read-only and says so", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Request a change" })).toBeVisible();
 });
 
-test("both themes render", async ({ page }) => {
+test("light interface ignores old dark preference and system theme", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.addInitScript(() => localStorage.setItem("vx-theme", "dark"));
   await login(page);
-
-  const html = page.locator("html");
-  const before = await html.getAttribute("data-theme");
-  await page.getByLabel("Toggle theme").click();
-  await expect(html).not.toHaveAttribute("data-theme", before ?? "dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+  await expect(page.getByLabel("Toggle theme")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
 /**
