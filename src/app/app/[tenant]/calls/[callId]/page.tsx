@@ -12,7 +12,6 @@ import {
   parseTranscript,
 } from "@/lib/calls";
 import { AudioPlayer } from "@/components/call/audio-player";
-import { CallWave } from "@/components/call/call-wave";
 import { ScorePanel } from "@/components/call/score-panel";
 import { Transcript } from "@/components/call/transcript";
 import { TripBrief } from "@/components/call/trip-brief";
@@ -72,9 +71,7 @@ export default async function CallDetailPage(
       </Link>
 
       <header className={`card call-detail-hero ${meta?.cssKey ?? ""}`}>
-        <div className="call-detail-wave">
-          <CallWave seed={call.id.charCodeAt(0)} bars={17} />
-        </div>
+        <div className="contact-avatar" aria-hidden="true">{call.caller_name ? call.caller_name.split(/\s+/).slice(0, 2).map(word => word[0]).join("") : "?"}</div>
 
         <div className="call-detail-identity">
           <span className="lab">Call record</span>
@@ -100,14 +97,6 @@ export default async function CallDetailPage(
         </div>
       </header>
 
-      <ScorePanel
-        score={call.lead_score}
-        outcome={call.outcome}
-        analysis={analysis}
-        durationSeconds={call.duration_seconds}
-        vertical={vertical}
-      />
-
       <div className="call-detail-grid">
         <main className="call-detail-main">
           <section className="card recording-card" aria-labelledby="recording-title">
@@ -116,7 +105,7 @@ export default async function CallDetailPage(
                 <span className="lab">Recording</span>
                 <h3 id="recording-title">Listen to the call</h3>
               </div>
-              <span className="card-sub">Private · only your agency can listen</span>
+              <span className="card-sub">Private recording</span>
             </div>
             <AudioPlayer tenantSlug={tenant.slug}
               callId={call.id}
@@ -126,8 +115,10 @@ export default async function CallDetailPage(
             />
           </section>
 
-          <section className="card transcript-card" aria-labelledby="transcript-title">
-            <div className="detail-section-head transcript-head">
+          <details className="card transcript-card disclosure" open>
+            <summary><span>Transcript</span><span className="card-sub">{turns.length} messages</span></summary>
+            <div className="disclosure-body">
+            <div className="detail-section-head transcript-head sr-only">
               <div>
                 <span className="lab">Conversation</span>
                 <h3 id="transcript-title">Transcript</h3>
@@ -137,10 +128,20 @@ export default async function CallDetailPage(
               </span>
             </div>
             <Transcript turns={turns} />
-          </section>
+            </div>
+          </details>
         </main>
 
         <aside className="call-detail-aside">
+      <ScorePanel
+        score={call.lead_score}
+        outcome={call.outcome}
+        analysis={analysis}
+        durationSeconds={call.duration_seconds}
+        vertical={vertical}
+      />
+
+
           <section className="call-detail-brief" aria-labelledby="brief-title">
             <h3 id="brief-title" className="sr-only">{briefTitle}</h3>
             {hasBrief(analysis, vertical) ? (
@@ -160,7 +161,7 @@ export default async function CallDetailPage(
             )}
           </section>
 
-          <section className="card call-facts" aria-labelledby="facts-title">
+          <details className="card call-facts disclosure"><summary>Call details</summary><div className="disclosure-body">
             <div className="detail-section-head">
               <div>
                 <span className="lab">Call information</span>
@@ -176,7 +177,7 @@ export default async function CallDetailPage(
               <div><dt>Handled by</dt><dd>{agentName}</dd></div>
               <div><dt>Provider</dt><dd>{PROVIDER_LABELS[call.provider]}</dd></div>
             </dl>
-          </section>
+            </div></details>
         </aside>
       </div>
     </section>

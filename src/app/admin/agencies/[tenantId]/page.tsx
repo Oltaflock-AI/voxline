@@ -87,7 +87,6 @@ export default async function AdminAgencyPage(
         </div>
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <Link className="btn sm" href={`/app/${tenant.slug}`}>Open dashboard</Link>
-          {agents.length === 1 && <AgentStatusButton agent={agents[0]} />}
         </div>
       </div>
 
@@ -103,14 +102,10 @@ export default async function AdminAgencyPage(
       <div className="admin-cols">
         <div>
           {agents.map((agent) => (
-            <div key={agent.id}>
-              {agents.length > 1 && (
-                <div className="card-head" style={{ alignItems: "center" }}>
-                  <h3>{agent.name}</h3>
-                  <AgentStatusButton agent={agent} />
-                </div>
-              )}
-              <LinkStatus agent={agent} />
+            <article className="card agent-module" key={agent.id}>
+              <div className="agent-module-head"><div><span className="lab">Voice agent</span><h3>{agent.name}</h3><p>{agent.phone_number ?? "No number connected"} · {agent.languages.join(", ") || "Languages not set"}</p></div><span className={`badge ${agent.status === "live" ? "ok" : ""}`}>{agent.status === "live" ? "Taking calls" : "Paused"}</span></div>
+              <div className="agent-module-status"><span>{agent.webhook_verified_at ? "Call reporting connected" : "Call reporting needs attention"}</span><AgentStatusButton agent={agent} /></div>
+              <details className="disclosure"><summary>Agent settings</summary><div className="disclosure-body">
               <EditAgentForm
                 agent={{
                   id: agent.id,
@@ -124,20 +119,22 @@ export default async function AdminAgencyPage(
                   webhook_token: agent.webhook_token,
                 }}
               />
-            </div>
+              </div></details>
+              <details className="disclosure"><summary>Connection details</summary><div className="disclosure-body"><LinkStatus agent={agent} /></div></details>
+            </article>
           ))}
 
           {/* Always rendered, not only when the agency has no agent. Adding a
               second line is a normal thing to want — a developer gets an agent
               per project — and the old `agent ? … : Connect` made that
               impossible from the console once the first one existed. */}
-          <ConnectAgent tenantId={tenant.id} />
+          <details className="card disclosure" open={agents.length === 0}><summary>Add a voice agent</summary><div className="disclosure-body"><ConnectAgent tenantId={tenant.id} /></div></details>
         </div>
 
         <aside className="admin-side">
           <section className="card card-pad">
             <div className="card-head">
-              <h3>Who can sign in</h3>
+              <h3>Client access</h3>
               <span className="card-sub">{members.length}</span>
             </div>
             {members.length > 0 ? (
@@ -151,7 +148,7 @@ export default async function AdminAgencyPage(
               </ul>
             ) : (
               <p className="admin-muted">
-                Nobody is linked to this agency, so no one can open its portal.
+                No client members yet. Platform admins can still open this dashboard.
               </p>
             )}
           </section>

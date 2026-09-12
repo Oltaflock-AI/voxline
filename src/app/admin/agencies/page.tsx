@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { setAgentStatus } from "../actions";
+
 
 /**
  * Every agency on the platform.
@@ -38,7 +38,7 @@ export default async function AdminAgenciesPage(
       <div className="admin-head">
         <div>
           <h1>Agencies</h1>
-          <p>{tenants?.length ?? 0} on the platform</p>
+          <p>One place to look after every client.</p>
         </div>
         <Link className="btn sm" href="/admin/agencies/new">
           New agency
@@ -63,130 +63,26 @@ export default async function AdminAgenciesPage(
         )}
       </form>
 
-      <div className="card card-pad">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th>Agency</th>
-              <th>Plan</th>
-              <th>Agent</th>
-              <th>Number</th>
-              <th>Users</th>
-              <th className="r">Status</th>
-              <th className="r"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {(tenants ?? []).map((t) => {
-              // An agency can have several agents — one per property, in
-              // Sarthak Singapore's case. This table stays one row per agency
-              // to keep it scannable, so it shows the first and says how many
-              // more; the detail page lists them all. Sorted, because the
-              // embed comes back unordered and "the first one" should at least
-              // be the same one on every render.
-              const allAgents = [...(t.voice_agents ?? [])].sort((a, b) =>
-                a.name.localeCompare(b.name)
-              );
-              const agent = allAgents[0];
-              const extra = allAgents.length - 1;
-              const liveCount = allAgents.filter(
-                (a) => a.status === "live"
-              ).length;
-              return (
-                <tr key={t.id}>
-                  <td data-label="Agency">
-                    <Link className="admin-link" href={`/admin/agencies/${t.id}`}>
-                      {t.name}
-                    </Link>
-                    <br />
-                    <span className="mono admin-muted">/{t.slug}</span>
-                  </td>
-                  <td data-label="Plan">{t.plans?.name ?? "No plan"}</td>
-                  <td data-label="Agent">
-                    {agent ? (
-                      <>
-                        {agent.name}
-                        {extra > 0 && (
-                          <span className="admin-muted"> +{extra} more</span>
-                        )}
-                        <br />
-                        <span className={`badge ${agent.provider === "sarvam" ? "acc" : ""}`}>
-                          {agent.provider}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="admin-muted">No agent yet</span>
-                    )}
-                  </td>
-                  <td className="mono" data-label="Number">
-                    {extra > 0
-                      ? `${allAgents.filter((a) => a.phone_number).length} numbers`
-                      : (agent?.phone_number ?? "Not set")}
-                  </td>
-                  <td data-label="Users">
-                    {t.memberships?.length ?? 0}
-                    {(t.memberships?.length ?? 0) === 0 && (
-                      <span className="admin-warn" title="Nobody can sign in to this agency">
-                        {" "}
-                        ⚠
-                      </span>
-                    )}
-                  </td>
-                  <td className="r" data-label="Status">
-                    {!agent ? (
-                      "No agent"
-                    ) : extra > 0 ? (
-                      <span className={`badge ${liveCount > 0 ? "ok" : ""}`}>
-                        {liveCount} of {allAgents.length} live
-                      </span>
-                    ) : (
-                      <span className={`badge ${agent.status === "live" ? "ok" : ""}`}>
-                        {agent.status}
-                      </span>
-                    )}
-                  </td>
-                  <td className="r">
-                    <Link className="btn-ghost sm" href={`/app/${t.slug}`}>Open dashboard</Link>
-                    {/* Pause/Resume only when there is one agent to act on. A
-                        single button that pauses an arbitrary one of three
-                        lines is a foot-gun; with several, the detail page has
-                        a button per agent. */}
-                    {agent && extra > 0 && (
-                      <Link className="btn-ghost sm" href={`/admin/agencies/${t.id}`}>
-                        Manage
-                      </Link>
-                    )}
-                    {agent && extra === 0 && (
-                      <form action={setAgentStatus}>
-                        <input type="hidden" name="agentId" value={agent.id} />
-                        <input
-                          type="hidden"
-                          name="status"
-                          value={agent.status === "live" ? "paused" : "live"}
-                        />
-                        <button className="btn-ghost sm" type="submit">
-                          {agent.status === "live" ? "Pause" : "Resume"}
-                        </button>
-                      </form>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-
-        {(tenants?.length ?? 0) === 0 && (
-          <div className="empty">
-            <b>{search ? "No agencies match" : "No agencies yet"}</b>
-            <p>
-              {search
-                ? "Try a different name, or clear the search."
-                : "Create the first one to get started."}
-            </p>
-          </div>
-        )}
+      <div className="agency-grid">
+        {(tenants ?? []).map(t => {
+          const agents = t.voice_agents ?? [];
+          const live = agents.filter(a => a.status === "live");
+          const numbers = [...new Set(agents.map(a => a.phone_number).filter(Boolean))];
+          const members = t.memberships?.length ?? 0;
+          return <article className="card agency-card" key={t.id}>
+            <div className="agency-card-top"><span className="agency-avatar" aria-hidden="true">{t.name.split(/\s+/).slice(0,2).map(word => word[0]).join("")}</span><span className={`badge ${live.length ? "ok" : ""}`}>{live.length ? "Taking calls" : agents.length ? "Paused" : "Setup needed"}</span></div>
+            <h2><Link href={`/admin/agencies/${t.id}`}>{t.name}</Link></h2>
+            <p className="agency-plan">{t.plans?.name ?? "No plan"} plan</p>
+            <dl className="agency-facts">
+              <div><dt>Voice agents</dt><dd>{agents.length ? `${live.length} active` : "Ready to set up"} {agents.length > 1 && <span>of {agents.length}</span>}</dd></div>
+              <div><dt>Phone</dt><dd>{numbers.length === 1 ? numbers[0] : numbers.length ? `${numbers.length} connected numbers` : "Not connected"}</dd></div>
+              <div><dt>Client access</dt><dd>{members ? `${members} ${members === 1 ? "member" : "members"}` : "Not set up yet"}</dd></div>
+            </dl>
+            <div className="agency-actions"><Link className="btn" href={`/app/${t.slug}`}>Open dashboard <span aria-hidden="true">↗</span></Link><Link className="btn-ghost" href={`/admin/agencies/${t.id}`}>Manage</Link></div>
+          </article>;
+        })}
       </div>
+      {!tenants?.length && <div className="card empty"><b>{search ? "No agencies match" : "Your agencies will appear here"}</b><p>{search ? "Try another name or clear your search." : "Add your first agency to get started."}</p></div>}
     </>
   );
 }

@@ -9,3 +9,9 @@ Client accounts only see agencies assigned through memberships. Existing row-lev
 Staff configure agents from **Manage agency**. Client intake and document request forms remain client flows; they are not shown in the admin dashboard view.
 
 No database policy or membership change is required. The service key is never returned to the browser.
+
+## Interface update — September 12, 2026
+
+The agency directory uses client cards with dashboard and management actions. Agent settings, connection details, additional call filters, and score calculations are expandable. The pipeline opens as searchable enquiry cards with stage filters and an optional board view. A link from a call to the pipeline now focuses the matching enquiry. Shared typography, buttons, cards, and mobile layouts stay light-only.
+
+Validation: 38 admin, portal, and isolation browser tests passed; the two targeted mobile/filter tests passed after the final mobile layout adjustment. Production build passed.

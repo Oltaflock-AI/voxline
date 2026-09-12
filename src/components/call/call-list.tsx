@@ -8,7 +8,6 @@ import {
   type CallRowData,
 } from "@/lib/calls";
 import { WaveLoader } from "@/components/logo";
-import { CallWave } from "./call-wave";
 import { ScoreBadge } from "./score-badge";
 
 /**
@@ -34,11 +33,9 @@ function briefLine(call: CallRowData): string | null {
 
 function CallRow({
   call,
-  index,
   tenantSlug,
 }: {
   call: CallRowData;
-  index: number;
   tenantSlug: string;
 }) {
   const meta = call.outcome ? OUTCOME_META[call.outcome] : null;
@@ -52,7 +49,7 @@ function CallRow({
         href={`/app/${tenantSlug}/calls/${call.id}`}
         aria-label={`Open call with ${caller}`}
       >
-        <CallWave seed={index} />
+        <span className="contact-avatar" aria-hidden="true">{call.caller_name ? call.caller_name.split(/\s+/).slice(0, 2).map(word => word[0]).join("") : "?"}</span>
 
         <span className="call-who">
           {/* Spec §6.3: caller name or "Unknown Caller" */}
@@ -132,11 +129,10 @@ export function CallList({
 
   return (
     <div className="call-list">
-      {calls.map((call, i) => (
+      {calls.map((call) => (
         <CallRow
           key={call.id}
           call={call}
-          index={i}
           tenantSlug={tenantSlug}
         />
       ))}

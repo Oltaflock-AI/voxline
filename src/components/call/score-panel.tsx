@@ -41,13 +41,13 @@ export function ScorePanel({
           <span>/ 100</span>
         </div>
         <div className="score-intro">
-          <span className="lab">Lead score</span>
+          <span className="lab">Enquiry quality</span>
           <h3 id="score-title">{meta.label}</h3>
           <p>{meta.blurb}</p>
         </div>
       </div>
 
-      <ul className="score-parts">
+      <details className="disclosure score-explanation"><summary>How this score works</summary><ul className="score-parts">
         {parts.map((p) => (
           <li key={p.label}>
             <div className="score-part-head">
@@ -67,7 +67,7 @@ export function ScorePanel({
             <span className="score-part-detail">{p.detail}</span>
           </li>
         ))}
-      </ul>
+      </ul></details>
     </section>
   );
 }

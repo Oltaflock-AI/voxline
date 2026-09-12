@@ -101,6 +101,7 @@ test("the pipeline shows all four stages", async ({ page }) => {
   // Each stage name also now appears inside every card's stage dropdown, so
   // a plain text search matches several elements. .col-head b is specifically
   // the column heading, not an <option> inside a <select>.
+  await page.getByRole("button", { name: "Board", exact: true }).click();
   for (const stage of ["New inquiry", "Quoted", "Booked", "Traveling"]) {
     await expect(page.locator(".col-head b", { hasText: stage })).toBeVisible();
   }
@@ -136,3 +137,39 @@ test("light interface ignores old dark preference and system theme", async ({ pa
  *   4. reload and assert it is STILL under "Quoted" — otherwise you have
  *      tested React state, not persistence, which is the whole point.
  */
+
+test("pipeline search and stage filters work in cards and board views", async ({ page }) => {
+  await login(page);
+  await page.goto("/app/blueharbor/pipeline");
+  const search = page.getByRole("searchbox", { name: "Search enquiries" });
+  await search.fill("no-matching-client-9821");
+  await expect(page.getByText("No enquiries here yet")).toBeVisible();
+  await search.fill("");
+  await expect(page.locator(".lead-grid .lead").first()).toBeVisible();
+  await page.getByRole("button", { name: /^Quoted/ }).click();
+  const stages = await page.getByLabel("Pipeline stage").evaluateAll(nodes => nodes.map(node => (node as HTMLSelectElement).value));
+  expect(stages.every(stage => stage === "quoted")).toBe(true);
+  await page.getByRole("button", { name: /^All enquiries/ }).click();
+  const card = page.locator(".lead-grid .lead").first();
+  await card.getByRole("link", { name: /View call/ }).click();
+  await expect(page).toHaveURL(/\/calls\/[0-9a-f-]+$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const briefWidth = await page.locator(".call-detail-brief").evaluate(node => node.getBoundingClientRect().width);
+  expect(briefWidth).toBeGreaterThan(330);
+  await page.getByRole("link", { name: "Open in pipeline" }).click();
+  await expect(page.locator(".lead-grid .lead")).toHaveCount(1);
+});
+
+test("call filters are expandable and mobile workspace fits the screen", async ({ page }) => {
+  await login(page);
+  await page.goto("/app/blueharbor/calls");
+  const filters = page.locator(".filter-disclosure");
+  await expect(filters).not.toHaveAttribute("open");
+  await filters.locator("summary").first().click();
+  await expect(page.getByRole("link", { name: "Hot", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const path of ["/app/blueharbor", "/app/blueharbor/calls", "/app/blueharbor/pipeline"]) {
+    await page.goto(path);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+});

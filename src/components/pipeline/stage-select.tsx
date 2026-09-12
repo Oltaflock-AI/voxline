@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { moveLead } from "@/app/app/[tenant]/pipeline/actions";
 import { STAGES, type LeadStage } from "@/lib/stages";
 
@@ -17,6 +17,7 @@ export function StageSelect({
   currentStage: LeadStage;
   tenantSlug: string;
 }) {
+  const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const currentTitle =
     STAGES.find((s) => s.key === currentStage)?.title ?? currentStage;
@@ -24,7 +25,9 @@ export function StageSelect({
   function handleChange(event: React.ChangeEvent<HTMLSelectElement>) {
     const newStage = event.target.value as LeadStage;
     startTransition(async () => {
-      await moveLead(leadId, newStage, tenantSlug);
+      setError(null);
+      const result = await moveLead(leadId, newStage, tenantSlug);
+      setError(result.error);
     });
   }
 
@@ -35,6 +38,7 @@ export function StageSelect({
     // replaces it, positioned exactly by CSS. `pointer-events: none` on the
     // SVG means clicks still pass straight through to the <select> beneath it.
     <div className="stage-select-wrap">
+      {error && <span role="alert" className="auth-err" style={{ display: "block" }}>{error}</span>}
       {/*
         The label is rendered by us; the real <select> sits invisibly on top.
 

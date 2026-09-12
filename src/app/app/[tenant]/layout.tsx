@@ -106,8 +106,8 @@ export default async function TenantLayout(props: LayoutProps<"/app/[tenant]">) 
         {tenant.isAdmin && <div className="admin-view-banner">
           <strong>Admin view · {tenant.name}</strong>
           <nav aria-label="Admin dashboard navigation">
-            <Link href="/admin/agencies">All agencies</Link>
-            <Link href={`/admin/agencies/${tenant.id}`}>Manage agency</Link>
+            <Link className="btn-quiet" href="/admin/agencies">All agencies</Link>
+            <Link className="btn-quiet" href={`/admin/agencies/${tenant.id}`}>Manage agency</Link>
           </nav>
         </div>}
         <MobileTabs

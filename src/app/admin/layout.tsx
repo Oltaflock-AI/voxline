@@ -36,7 +36,7 @@ export default async function AdminLayout({
           </span>
           <span>
             <b>Voxline admin</b>
-            <span className="admin-scope">Every agency · internal</span>
+            <span className="admin-scope">Your client workspace</span>
           </span>
         </Link>
 

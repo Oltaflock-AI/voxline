@@ -1,3 +1,4 @@
+import { PageHeading } from "@/components/page-heading";
 import Link from "next/link";
 import { createTenantClient } from "@/lib/supabase/tenant";
 import { requireTenant } from "@/lib/tenant";
@@ -40,6 +41,7 @@ export default async function OverviewPage(props: PageProps<"/app/[tenant]">) {
 
   return (
     <section className="panel on">
+      <PageHeading title="Your week at a glance" description="Calls, enquiries and conversations from the last 7 days." action={<Link className="btn" href={`/app/${tenant.slug}/pipeline`}>View enquiries <span aria-hidden="true">↗</span></Link>} />
       <div className="kpi-row">
         {metrics.kpis.map((kpi) => (
           <KpiCard key={kpi.label} kpi={kpi} />

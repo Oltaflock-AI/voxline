@@ -95,6 +95,8 @@ test.describe("admin console works", () => {
     await expect(
       page.getByRole("heading", { name: "Blue Harbor Travel" })
     ).toBeVisible();
+    await page.getByText("Agent settings", { exact: true }).click();
+    await page.getByText("Add a voice agent", { exact: true }).click();
     // `exact` matters: "Connect a voice agent" now renders below the agent's
     // own card, always rather than only when the agency has none, so an agency
     // can be given a second line. A loose match hits both headings.
@@ -164,6 +166,7 @@ test.describe("admin console works", () => {
     // Blue Harbor's seeded Sarvam agent was never linked through the console,
     // so it must read as unverified rather than pretend otherwise.
     await page.goto("/admin/agencies/11111111-1111-1111-1111-111111111111");
+    await page.getByText("Connection details", { exact: true }).click();
     await expect(page.getByText("Webhook not verified")).toBeVisible();
   });
 
@@ -174,6 +177,7 @@ test.describe("admin console works", () => {
     // the unverified path, not a disabled Resume button.
     await page.goto("/admin/agencies/11111111-1111-1111-1111-111111111111");
     await expect(page.getByRole("button", { name: "Pause agent" })).toBeEnabled();
+    await page.getByText("Connection details", { exact: true }).click();
     await expect(page.getByRole("button", { name: "Verify webhook" })).toBeVisible();
   });
 

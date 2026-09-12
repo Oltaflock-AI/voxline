@@ -1,3 +1,4 @@
+import { PageHeading } from "@/components/page-heading";
 import Link from "next/link";
 import { createTenantClient } from "@/lib/supabase/tenant";
 import { requireTenant } from "@/lib/tenant";
@@ -140,12 +141,27 @@ export default async function CallsPage(
 
   return (
     <section className="panel on">
-      <div className="card card-pad">
-        <div className="card-head calls-head">
-          <h3>Call log</h3>
-          <CallSearch initial={search} />
-        </div>
+      <PageHeading title="Calls" description="Every conversation, with the details that matter." action={<CallSearch initial={search} />} />
+      <div className="card card-pad calls-panel">
 
+        <div className="calls-filters">
+          <div className="filters">
+            {filters.map((f) => (
+              <Link
+                key={f.key}
+                href={linkWith({ filter: f.key === "all" ? null : f.key, page: null })}
+                className={`f-chip${activeFilter === f.key ? " on" : ""}`}
+              >
+                {f.label}
+                <span className="c">{countFor(f.key)}</span>
+              </Link>
+            ))}
+          </div>
+
+        </div>
+        <details className="disclosure filter-disclosure" open={Boolean(activeAgent || activeBand)}>
+          <summary>More filters{(activeAgent || activeBand) ? " · active" : ""}</summary>
+          <div className="disclosure-body"><span className="lab">Voice agent</span>
         {/* Agents are a third axis, and only worth showing when there is a
             choice to make — a one-agent agency gets no chips, the same way
             the tenant switcher renders a static block for a single tenant. */}
@@ -176,22 +192,7 @@ export default async function CallsPage(
           </div>
         )}
 
-        <div className="calls-filters">
-          <div className="filters">
-            {filters.map((f) => (
-              <Link
-                key={f.key}
-                href={linkWith({ filter: f.key === "all" ? null : f.key, page: null })}
-                className={`f-chip${activeFilter === f.key ? " on" : ""}`}
-              >
-                {f.label}
-                <span className="c">{countFor(f.key)}</span>
-              </Link>
-            ))}
-          </div>
-
-          {/* Score bands are a separate axis from outcome: "hot" and "quote
-              requested" answer different questions and combine usefully. */}
+          <span className="lab">Enquiry quality</span>
           <div className="filters band-filters">
             {BAND_ORDER.map((b) => (
               <Link
@@ -205,28 +206,9 @@ export default async function CallsPage(
               </Link>
             ))}
           </div>
-        </div>
-
-        {/*
-          What the bands mean, stated once where they are used.
-          A score is only useful if the reader knows what earns it; without
-          this, "Hot 85" is a number the agency has to take on trust. Kept to
-          one line per band so it costs almost no vertical space.
-        */}
-        <dl className="score-key">
-          {BAND_ORDER.map((b) => (
-            <div key={b}>
-              <dt className={`score-badge ${b} sm`}>
-                <span className="dot" />
-                {BAND_META[b].label}
-              </dt>
-              <dd>
-                <span className="score-key-range">{BAND_RANGE_LABEL[b]}</span>
-                {BAND_META[b].blurb}
-              </dd>
-            </div>
-          ))}
-        </dl>
+          <details className="score-guide"><summary>What do the scores mean?</summary><dl className="score-key">{BAND_ORDER.map(b => <div key={b}><dt>{BAND_META[b].label} · {BAND_RANGE_LABEL[b]}</dt><dd>{BAND_META[b].blurb}</dd></div>)}</dl></details>
+          </div>
+        </details>
 
         {filtered && (
           <p className="result-count">
